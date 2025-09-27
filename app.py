@@ -14,6 +14,8 @@ import serial
 from flask import Flask, jsonify, render_template, request, send_from_directory
 from serial.tools import list_ports
 
+from demo_sim import DemoSensorSimulator
+
 app = Flask(__name__)
 
 # ---------------------- CONFIG ----------------------
@@ -54,6 +56,30 @@ logger_stop = threading.Event()
 sec_index = 0
 
 
+# Demo simulator hooks
+def _publish_demo(sensor_id: str, temp_f: float, rh: float) -> None:
+    rec = {
+        "t_c": round(f_to_c(temp_f), 2),
+        "t_f": round(temp_f, 1),
+        "rh": float(rh),
+        "ts": now_ms(),
+        "port": "demo",
+        "source": "demo",
+    }
+    with latest_lock:
+        latest_by_sensor[sensor_id] = rec
+
+
+def _remove_demo(sensor_id: str) -> None:
+    with latest_lock:
+        rec = latest_by_sensor.get(sensor_id)
+        if rec and rec.get("port") == "demo":
+            latest_by_sensor.pop(sensor_id, None)
+
+
+demo_simulator = DemoSensorSimulator(_publish_demo, _remove_demo)
+
+
 # ---------------------- HELPERS ---------------------
 def now_ms() -> int:
     return int(time.time() * 1000)
@@ -61,6 +87,10 @@ def now_ms() -> int:
 
 def c_to_f(c: float) -> float:
     return c * 9.0 / 5.0 + 32.0
+
+
+def f_to_c(f: float) -> float:
+    return (f - 32.0) * 5.0 / 9.0
 
 
 def prefer_cu(dev: Optional[str]) -> Optional[str]:
@@ -89,6 +119,13 @@ def sanitize_name(s: str) -> str:
     s = re.sub(r"[^A-Za-z0-9_\- ]", "_", s)
     s = re.sub(r"\s+", "_", s)
     return s or "test"
+
+
+def _coerce_float(payload: Dict[str, Any], key: str, default: float) -> float:
+    try:
+        return float(payload.get(key, default))
+    except (TypeError, ValueError):
+        return float(default)
 
 
 def _open_writer_with_header(
@@ -399,9 +436,37 @@ def data():
             "stop_reason": stop_reason,
             "started_ms": logging_start_ms if logging_active else None,
             "metadata": logging_metadata.copy() if logging_metadata else None,
+            "demo": demo_simulator.status(),
         }
 
     return jsonify({"sensors": sensors, "status": status, "now": now_ms()})
+
+
+@app.route("/demo/start", methods=["POST"])
+def demo_start():
+    body = request.get_json(silent=True) or {}
+    demo_simulator.start(
+        interval=_coerce_float(body, "interval", 0.5),
+        amplitude=_coerce_float(body, "amplitude", 3.0),
+        base_temp=_coerce_float(body, "base_temp", 72.0),
+        delta_between=_coerce_float(body, "delta_between", 2.0),
+        rh_base=_coerce_float(body, "rh_base", 45.0),
+        rh_span=_coerce_float(body, "rh_span", 6.0),
+        noise=_coerce_float(body, "noise", 0.3),
+        sensors=body.get("sensors"),
+    )
+    return jsonify({"ok": True, "status": demo_simulator.status()})
+
+
+@app.route("/demo/stop", methods=["POST"])
+def demo_stop():
+    stopped = demo_simulator.stop()
+    return jsonify({"ok": True, "stopped": stopped, "status": demo_simulator.status()})
+
+
+@app.route("/demo/status")
+def demo_status():
+    return jsonify(demo_simulator.status())
 
 
 @app.route("/start_test", methods=["POST"])

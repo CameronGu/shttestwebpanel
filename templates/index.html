@@ -146,6 +146,7 @@
         <h1>SHT Multi-Sensor Monitor</h1>
         <div class="row">
           <div class="pill" id="status">Status: waiting</div>
+          <div class="pill" id="demoStatus">Demo: off</div>
           <div class="pill" id="pair">Pair: —</div>
           <a class="pill" id="fileLink" href="#" aria-disabled="true" download
             >File: —</a
@@ -162,6 +163,7 @@
           />
           <button id="startBtn" disabled>Start test</button>
           <button id="stopBtn" disabled>Stop now</button>
+          <button id="demoBtn" title="Generate virtual sensor data">Start demo</button>
           <div class="muted">
             Auto-stop when |ΔT| ≤ <span id="within"></span> °F for
             <span id="consec"></span> samples
@@ -234,6 +236,12 @@
       document.getElementById("consec").textContent = JSON.parse(
         "{{ req_consec|tojson|safe }}"
       );
+
+      const demoStatusEl = document.getElementById("demoStatus");
+      const demoBtn = document.getElementById("demoBtn");
+      let currentDemoStatus = {};
+      let demoBusy = false;
+      if (demoBtn) demoBtn.dataset.state = "off";
 
       const fileLinkEl = document.getElementById("fileLink");
       const elapsedEl = document.getElementById("elapsed");
@@ -326,6 +334,22 @@
         while (ds.data.length && ds.data[0].x < cutoff) ds.data.shift();
       }
 
+      function updateDemoUi(demo) {
+        currentDemoStatus = demo || {};
+        const running = !!currentDemoStatus.running;
+        let label = running ? "Demo: on" : "Demo: off";
+        const samples = Number(currentDemoStatus.samples_emitted);
+        if (running && Number.isFinite(samples) && samples > 0) {
+          label += ` (${samples} samples)`;
+        }
+        if (demoStatusEl) demoStatusEl.textContent = label;
+        if (demoBtn) {
+          demoBtn.textContent = running ? "Stop demo" : "Start demo";
+          demoBtn.dataset.state = running ? "on" : "off";
+          demoBtn.disabled = demoBusy;
+        }
+      }
+
       function setFileLink(file) {
         if (file) {
           fileLinkEl.textContent = `File: ${file}`;
@@ -375,6 +399,7 @@
           const d = await r.json();
 
           const st = d.status || {};
+          updateDemoUi(st.demo || {});
           document.getElementById("status").textContent = `Status: ${
             st.active ? "recording" : "idle"
           }${st.stop_reason ? " (" + st.stop_reason + ")" : ""}`;
@@ -497,6 +522,32 @@
       heaterSelect.addEventListener("change", () => {
         updateStartButtonState(false);
       });
+
+      if (demoBtn) {
+        demoBtn.onclick = async () => {
+          if (demoBusy) return;
+          demoBusy = true;
+          demoBtn.disabled = true;
+          try {
+            const running = demoBtn.dataset.state === "on";
+            const url = running ? "/demo/stop" : "/demo/start";
+            const opts = { method: "POST" };
+            if (!running) {
+              opts.headers = { "Content-Type": "application/json" };
+              opts.body = JSON.stringify({ interval: 0.4 });
+            }
+            const resp = await fetch(url, opts);
+            if (!resp.ok) throw new Error(`Demo toggle failed: ${resp.status}`);
+            const payload = await resp.json().catch(() => ({}));
+            if (payload.status) updateDemoUi(payload.status);
+          } catch (e) {
+            console.warn(e);
+          } finally {
+            demoBusy = false;
+            updateDemoUi(currentDemoStatus);
+          }
+        };
+      }
 
       async function refreshList() {
         const sel = document.getElementById("logSelect");

@@ -17,3 +17,6 @@ instance/
 
 # Cache directories
 .cache/
+
+# Cursor
+.cursor/
