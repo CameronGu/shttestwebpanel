@@ -97,6 +97,13 @@
         grid-template-columns: 1fr 1fr;
         gap: 10px;
       }
+      .dropdowns {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: flex-start;
+        margin-top: 8px;
+      }
       @media (max-width: 820px) {
         .two-col {
           grid-template-columns: 1fr;
@@ -143,12 +150,26 @@
             type="text"
             placeholder="e.g. Enclosure_vs_Room"
           />
-          <button id="startBtn">Start test</button>
+          <button id="startBtn" disabled>Start test</button>
           <button id="stopBtn" disabled>Stop now</button>
           <div class="muted">
             Auto-stop when |ΔT| ≤ <span id="within"></span> °F for
             <span id="consec"></span> samples
           </div>
+        </div>
+        <div class="dropdowns">
+          <label for="enclosureSelect">Enclosure Type</label>
+          <select id="enclosureSelect">
+            <option value="">Select an enclosure</option>
+            <option value="3' x 18\" x 2'">3' x 18" x 2'</option>
+            <option value="4' x 2' x 2'">4' x 2' x 2'</option>
+          </select>
+          <label for="heaterSelect">Heater Type</label>
+          <select id="heaterSelect">
+            <option value="">Select a heater</option>
+            <option value="40W Radiant Heat Panel">40W Radiant Heat Panel</option>
+            <option value="80W Radiant Heat Panel">80W Radiant Heat Panel</option>
+          </select>
         </div>
       </div>
 
@@ -208,6 +229,9 @@
       const elapsedEl = document.getElementById("elapsed");
       let startedMs = null,
         tickTimer = null;
+      const enclosureSelect = document.getElementById("enclosureSelect");
+      const heaterSelect = document.getElementById("heaterSelect");
+      const startBtn = document.getElementById("startBtn");
 
       // Seconds baseline for live charts
       let T0 = null; // ms
@@ -316,6 +340,14 @@
         elapsedEl.textContent = "Elapsed: —";
       }
 
+      function selectionsReady() {
+        return enclosureSelect.value && heaterSelect.value;
+      }
+
+      function updateStartButtonState(isRecording) {
+        startBtn.disabled = isRecording || !selectionsReady();
+      }
+
       // live poll
       async function poll() {
         try {
@@ -331,7 +363,7 @@
           }`;
           setFileLink(st.file || null);
 
-          document.getElementById("startBtn").disabled = !!st.active;
+          updateStartButtonState(!!st.active);
           document.getElementById("stopBtn").disabled = !st.active;
 
           if (st.active && st.started_ms) startElapsed(Number(st.started_ms));
@@ -404,21 +436,39 @@
         }
       }
 
-      document.getElementById("startBtn").onclick = async () => {
+      startBtn.onclick = async () => {
         const name = document.getElementById("testName").value || "test";
+        if (!selectionsReady()) return;
         const r = await fetch("/start_test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name }),
+          body: JSON.stringify({
+            name,
+            enclosure_type: enclosureSelect.value,
+            heater_type: heaterSelect.value,
+          }),
         });
         const d = await r.json();
+        if (!r.ok || !d.ok) {
+          console.warn("Failed to start test", d.error);
+          updateStartButtonState(false);
+          return;
+        }
         T0 = null; // reset baseline
         setFileLink(d.file);
         await refreshList();
+        updateStartButtonState(true);
       };
       document.getElementById("stopBtn").onclick = async () => {
         await fetch("/stop_test", { method: "POST" });
       };
+
+      enclosureSelect.addEventListener("change", () => {
+        updateStartButtonState(false);
+      });
+      heaterSelect.addEventListener("change", () => {
+        updateStartButtonState(false);
+      });
 
       async function refreshList() {
         const sel = document.getElementById("logSelect");
@@ -531,6 +581,7 @@
       // init
       refreshList();
       setTimeout(poll, POLL_MS);
+      updateStartButtonState(false);
     </script>
   </body>
 </html>

@@ -40,6 +40,8 @@ logging_pair: Optional[List[str]] = (
 )
 consecutive_ok = 0
 stop_reason: Optional[str] = None
+logging_metadata: Dict[str, str] = {}
+sequence_counters: Dict[tuple[str, str], int] = {}
 
 # CSV writer resources
 _log_fh = None
@@ -89,7 +91,9 @@ def sanitize_name(s: str) -> str:
     return s or "test"
 
 
-def _open_writer_with_header(pair: List[str]) -> None:
+def _open_writer_with_header(
+    pair: List[str], metadata: Optional[Dict[str, str]] = None
+) -> None:
     """Open CSV writer and write header with fixed columns."""
     global _log_fh, _writer
     if not logging_file:
@@ -105,6 +109,17 @@ def _open_writer_with_header(pair: List[str]) -> None:
     path = os.path.join(LOG_DIR, logging_file)
     _log_fh = open(path, "w", newline="")
     _writer = csv.writer(_log_fh)
+
+    if metadata:
+        label_map = {
+            "enclosure_type": "Enclosure Type",
+            "heater_type": "Heater Type",
+            "sequence_number": "Sequence Number",
+        }
+        for key, label in label_map.items():
+            value = metadata.get(key)
+            if value:
+                _writer.writerow([f"# {label}", value])
 
     # Header: second + 2 columns per sensor (Temp °F, RH %)
     h = ["second"]
@@ -138,7 +153,7 @@ def write_row_second(second: int, pair: List[str]) -> None:
 
 def stop_logging(reason: Optional[str] = None) -> None:
     """Signal logger to stop and close CSV."""
-    global logging_active, stop_reason, logging_start_ms
+    global logging_active, stop_reason, logging_start_ms, logging_metadata
     with logging_lock:
         logging_active = False
         stop_reason = reason or stop_reason
@@ -152,6 +167,7 @@ def stop_logging(reason: Optional[str] = None) -> None:
                 pass
 
     logging_start_ms = None  # stop elapsed timer
+    logging_metadata = {}
 
 
 def ensure_pair() -> Optional[List[str]]:
@@ -322,7 +338,10 @@ def logger_run() -> None:
 
     # Open CSV with header based on the best available naming
     with logging_lock:
-        _open_writer_with_header(header_labels)
+        _open_writer_with_header(header_labels, logging_metadata)
+
+    if pair_for_writer is None:
+        pair_for_writer = header_labels[:]
 
     while not logger_stop.is_set():
         sec_index += 1
@@ -339,7 +358,7 @@ def logger_run() -> None:
             ):
                 header_labels = pair_for_writer[:]
                 with logging_lock:
-                    _open_writer_with_header(header_labels)
+                    _open_writer_with_header(header_labels, logging_metadata)
 
         with logging_lock:
             if _writer and pair_for_writer:
@@ -379,6 +398,7 @@ def data():
             "consecutive_ok": consecutive_ok,
             "stop_reason": stop_reason,
             "started_ms": logging_start_ms if logging_active else None,
+            "metadata": logging_metadata.copy() if logging_metadata else None,
         }
 
     return jsonify({"sensors": sensors, "status": status, "now": now_ms()})
@@ -387,13 +407,44 @@ def data():
 @app.route("/start_test", methods=["POST"])
 def start_test():
     global logging_active, logging_file, logging_pair, consecutive_ok, stop_reason
-    global logging_start_ms, logger_thread, logger_stop
+    global logging_start_ms, logger_thread, logger_stop, logging_metadata
 
     body = request.get_json(silent=True) or {}
-    name = sanitize_name(body.get("name") or "test")
+    provided_name = (body.get("name") or "").strip()
+    has_custom_name = bool(provided_name)
+    name = sanitize_name(provided_name if has_custom_name else "test")
+    enclosure_raw = body.get("enclosure_type")
+    heater_raw = body.get("heater_type")
+
+    if not enclosure_raw or not heater_raw:
+        return jsonify({"ok": False, "error": "missing_selection"}), 400
+
+    enclosure_clean = sanitize_name(str(enclosure_raw))
+    heater_clean = sanitize_name(str(heater_raw))
+
+    sequence_number: Optional[int] = None
+    key = (enclosure_clean, heater_clean)
+    if not has_custom_name:
+        with logging_lock:
+            last_value = sequence_counters.get(key, 0)
+            sequence_number = last_value + 1
+            sequence_counters[key] = sequence_number
+
+    logging_metadata = {
+        "enclosure_type": str(enclosure_raw),
+        "heater_type": str(heater_raw),
+    }
+    if sequence_number is not None:
+        logging_metadata["sequence_number"] = str(sequence_number)
+
     # Move timestamp to the END (or drop entirely if you prefer)
     ts_suffix = time.strftime("%Y%m%d_%H%M%S")
-    logging_file = f"{name}_{ts_suffix}.csv"
+    if sequence_number is not None:
+        logging_file = (
+            f"{name}_{enclosure_clean}_{heater_clean}_{sequence_number:03d}_{ts_suffix}.csv"
+        )
+    else:
+        logging_file = f"{name}_{enclosure_clean}_{heater_clean}_{ts_suffix}.csv"
 
     consecutive_ok = 0
     stop_reason = None
@@ -436,12 +487,26 @@ def logs_load():
     if not os.path.isfile(path):
         return jsonify({"error": "not_found"}), 404
 
+    metadata: Dict[str, Any] = {}
     with open(path, newline="") as f:
         reader = csv.reader(f)
-        header = next(reader, None)
+
+        header: Optional[List[str]] = None
+        for row in reader:
+            if not row:
+                continue
+            first = str(row[0]).strip()
+            if first.startswith("#"):
+                key = first.lstrip("# ").strip().lower().replace(" ", "_")
+                value = row[1] if len(row) > 1 else ""
+                if key:
+                    metadata[key] = value
+                continue
+            header = row
+            break
 
         if not header:
-            return jsonify({"series": {}})
+            return jsonify({"series": {}, "metadata": metadata})
 
         # Map: second, A_T, A_RH, B_T, B_RH
         series: Dict[str, Dict[str, List[Any]]] = {}
@@ -505,7 +570,7 @@ def logs_load():
                 truncated = True
                 break
 
-    resp: Dict[str, Any] = {"series": series}
+    resp: Dict[str, Any] = {"series": series, "metadata": metadata}
     if truncated:
         resp["truncated"] = True
 
