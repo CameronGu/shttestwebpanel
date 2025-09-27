@@ -440,9 +440,7 @@ def start_test():
     # Move timestamp to the END (or drop entirely if you prefer)
     ts_suffix = time.strftime("%Y%m%d_%H%M%S")
     if sequence_number is not None:
-        logging_file = (
-            f"{name}_{enclosure_clean}_{heater_clean}_{sequence_number:03d}_{ts_suffix}.csv"
-        )
+        logging_file = f"{enclosure_clean}_{heater_clean}_{sequence_number:03d}.csv"
     else:
         logging_file = f"{name}_{enclosure_clean}_{heater_clean}_{ts_suffix}.csv"
 

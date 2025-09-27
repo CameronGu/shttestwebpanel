@@ -82,11 +82,21 @@
         opacity: 0.6;
       }
       select {
-        background: #0f172a;
-        color: #e5e7eb;
-        border: 1px solid #1f2937;
+        appearance: none;
+        background: #2563eb;
+        color: #fff;
+        border: none;
         border-radius: 10px;
-        padding: 6px 10px;
+        padding: 8px 12px;
+        font-weight: 600;
+        cursor: pointer;
+        width: 150px;
+        max-width: 100%;
+        white-space: nowrap;
+      }
+      select:focus {
+        outline: 2px solid rgba(37, 99, 235, 0.5);
+        outline-offset: 2px;
       }
       .muted {
         color: #9ca3af;
@@ -160,13 +170,13 @@
         <div class="dropdowns">
           <label for="enclosureSelect">Enclosure Type</label>
           <select id="enclosureSelect">
-            <option value="">Select an enclosure</option>
+            <option value="">Select enclosure type</option>
             <option value="3' x 18\" x 2'">3' x 18" x 2'</option>
             <option value="4' x 2' x 2'">4' x 2' x 2'</option>
           </select>
           <label for="heaterSelect">Heater Type</label>
           <select id="heaterSelect">
-            <option value="">Select a heater</option>
+            <option value="">Select heater type</option>
             <option value="40W Radiant Heat Panel">40W Radiant Heat Panel</option>
             <option value="80W Radiant Heat Panel">80W Radiant Heat Panel</option>
           </select>
@@ -232,6 +242,7 @@
       const enclosureSelect = document.getElementById("enclosureSelect");
       const heaterSelect = document.getElementById("heaterSelect");
       const startBtn = document.getElementById("startBtn");
+      let lastRecording = false;
 
       // Seconds baseline for live charts
       let T0 = null; // ms
@@ -280,6 +291,15 @@
         "ΔT °F",
         { yTicks: { stepSize: 0.5 }, yMin: 0 }
       );
+
+      function clearLiveCharts() {
+        tempChart.data.datasets = [];
+        humChart.data.datasets = [];
+        deltaChart.data.datasets = [];
+        tempChart.update("none");
+        humChart.update("none");
+        deltaChart.update("none");
+      }
 
       function palette(i) {
         const c = [
@@ -366,6 +386,12 @@
           updateStartButtonState(!!st.active);
           document.getElementById("stopBtn").disabled = !st.active;
 
+          if (st.active && !lastRecording) {
+            // Just transitioned into recording; purge old live points.
+            clearLiveCharts();
+          }
+          lastRecording = !!st.active;
+
           if (st.active && st.started_ms) startElapsed(Number(st.started_ms));
           if (!st.active) stopElapsed();
 
@@ -437,13 +463,14 @@
       }
 
       startBtn.onclick = async () => {
-        const name = document.getElementById("testName").value || "test";
+        const nameInput = document.getElementById("testName");
+        const rawName = nameInput.value.trim();
         if (!selectionsReady()) return;
         const r = await fetch("/start_test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            name,
+            name: rawName || null,
             enclosure_type: enclosureSelect.value,
             heater_type: heaterSelect.value,
           }),
@@ -455,6 +482,7 @@
           return;
         }
         T0 = null; // reset baseline
+        clearLiveCharts();
         setFileLink(d.file);
         await refreshList();
         updateStartButtonState(true);
