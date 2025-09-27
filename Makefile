@@ -18,5 +18,8 @@ run: deps
 test: deps
 	@$(PYTEST)
 
+test-verbose: deps
+	@$(PYTEST) -vv -ra --durations=5 --maxfail=1
+
 clean:
 	@rm -rf $(VENV)
