@@ -1,0 +1,19 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+
+# Logs and generated CSV output
+logs/*.csv
+
+# Local settings
+.DS_Store
+
+# Flask / Werkzeug build artifacts
+instance/
+
+# Cache directories
+.cache/

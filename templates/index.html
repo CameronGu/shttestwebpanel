@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>SHT Multi-Sensor Monitor</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3"></script>
+    <style>
+      :root {
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        background: #0b0c10;
+        color: #e5e7eb;
+        margin: 0;
+        padding: 18px;
+      }
+      .wrap {
+        max-width: 1000px;
+        margin: 0 auto;
+        display: grid;
+        gap: 12px;
+      }
+      .card {
+        background: #111827;
+        border-radius: 14px;
+        padding: 14px 16px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      }
+      h1 {
+        margin: 4px 0 10px 0;
+        font-size: 22px;
+      }
+      h2 {
+        margin: 6px 0 8px 0;
+        font-size: 18px;
+      }
+      label {
+        color: #9ca3af;
+      }
+      input[type="text"] {
+        background: #0f172a;
+        color: #e5e7eb;
+        border: 1px solid #1f2937;
+        border-radius: 10px;
+        padding: 8px 10px;
+        width: 240px;
+      }
+      button {
+        background: #2563eb;
+        color: #fff;
+        border: none;
+        border-radius: 10px;
+        padding: 8px 12px;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .pill {
+        background: #0f172a;
+        padding: 6px 10px;
+        border-radius: 999px;
+        border: 1px solid #1f2937;
+        text-decoration: none;
+        color: #e5e7eb;
+      }
+      .pill[aria-disabled="true"] {
+        pointer-events: none;
+        opacity: 0.6;
+      }
+      select {
+        background: #0f172a;
+        color: #e5e7eb;
+        border: 1px solid #1f2937;
+        border-radius: 10px;
+        padding: 6px 10px;
+      }
+      .muted {
+        color: #9ca3af;
+        font-size: 0.92rem;
+      }
+      .two-col {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      @media (max-width: 820px) {
+        .two-col {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* Chart layout */
+      .chartbox {
+        position: relative;
+        width: 100%;
+      }
+      .h200 {
+        height: 200px;
+      }
+      .h220 {
+        height: 220px;
+      }
+      .chartbox > canvas {
+        width: 100% !important;
+        height: 100% !important;
+        display: block;
+        background: #0b1220;
+        border-radius: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <h1>SHT Multi-Sensor Monitor</h1>
+        <div class="row">
+          <div class="pill" id="status">Status: waiting</div>
+          <div class="pill" id="pair">Pair: —</div>
+          <a class="pill" id="fileLink" href="#" aria-disabled="true" download
+            >File: —</a
+          >
+          <div class="pill" id="elapsed">Elapsed: —</div>
+        </div>
+        <div style="height: 6px"></div>
+        <div class="row">
+          <label for="testName">Test name</label>
+          <input
+            id="testName"
+            type="text"
+            placeholder="e.g. Enclosure_vs_Room"
+          />
+          <button id="startBtn">Start test</button>
+          <button id="stopBtn" disabled>Stop now</button>
+          <div class="muted">
+            Auto-stop when |ΔT| ≤ <span id="within"></span> °F for
+            <span id="consec"></span> samples
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Live readings</h2>
+        <div id="nowReadouts" class="row"></div>
+        <div style="height: 6px"></div>
+
+        <div class="row"><div class="pill" id="deltaNow">ΔT: — °F</div></div>
+        <div class="chartbox h200"><canvas id="deltaChart"></canvas></div>
+
+        <div style="height: 8px"></div>
+        <div class="two-col">
+          <div>
+            <h2 style="margin-top: 0">Temperature (°F)</h2>
+            <div class="chartbox h200"><canvas id="tempChart"></canvas></div>
+          </div>
+          <div>
+            <h2 style="margin-top: 0">Humidity (%)</h2>
+            <div class="chartbox h200"><canvas id="humChart"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Load previous test</h2>
+        <div class="row">
+          <select id="logSelect"></select>
+          <button id="loadBtn">Load</button>
+          <a id="downloadLink" class="pill" href="#" download>Download CSV</a>
+        </div>
+        <div style="height: 8px"></div>
+        <div class="two-col">
+          <div>
+            <h2 style="margin-top: 0">Loaded Temperature (°F)</h2>
+            <div class="chartbox h220"><canvas id="loadedTemp"></canvas></div>
+          </div>
+          <div>
+            <h2 style="margin-top: 0">Loaded Humidity (%)</h2>
+            <div class="chartbox h220"><canvas id="loadedHum"></canvas></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // @ts-nocheck
+      const POLL_MS = JSON.parse("{{ poll_ms|tojson|safe }}");
+      document.getElementById("within").textContent = JSON.parse(
+        "{{ within_deg_f|tojson|safe }}"
+      );
+      document.getElementById("consec").textContent = JSON.parse(
+        "{{ req_consec|tojson|safe }}"
+      );
+
+      const fileLinkEl = document.getElementById("fileLink");
+      const elapsedEl = document.getElementById("elapsed");
+      let startedMs = null,
+        tickTimer = null;
+
+      // Seconds baseline for live charts
+      let T0 = null; // ms
+      const LIVE_WINDOW_SEC = 60; // rolling window
+
+      // ---- Chart factories (linear seconds X); fixed Y ranges ----
+      function makeLinearSecChart(ctx, yLabel, opts = {}) {
+        return new Chart(ctx, {
+          type: "line",
+          data: { datasets: [] },
+          options: {
+            animation: false,
+            parsing: false,
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: {
+                type: "linear",
+                title: { display: true, text: "seconds" },
+                ticks: { color: "#e5e7eb", precision: 0 },
+              },
+              y: {
+                title: { display: true, text: yLabel },
+                ticks: { color: "#e5e7eb", ...(opts.yTicks || {}) },
+                min: opts.yMin !== undefined ? opts.yMin : undefined,
+                max: opts.yMax !== undefined ? opts.yMax : undefined,
+              },
+            },
+            plugins: { legend: { labels: { color: "#e5e7eb" } } },
+          },
+        });
+      }
+
+      // Fixed ranges per your spec
+      const tempChart = makeLinearSecChart(
+        document.getElementById("tempChart").getContext("2d"),
+        "°F"
+      );
+      const humChart = makeLinearSecChart(
+        document.getElementById("humChart").getContext("2d"),
+        "%",
+        { yMin: 0 }
+      );
+      const deltaChart = makeLinearSecChart(
+        document.getElementById("deltaChart").getContext("2d"),
+        "ΔT °F",
+        { yTicks: { stepSize: 0.5 }, yMin: 0 }
+      );
+
+      function palette(i) {
+        const c = [
+          "#60a5fa",
+          "#34d399",
+          "#f472b6",
+          "#f59e0b",
+          "#a78bfa",
+          "#22d3ee",
+        ];
+        return c[i % c.length];
+      }
+      function ensureDataset(chart, key, color) {
+        let ds = chart.data.datasets.find((d) => d.label === key);
+        if (!ds) {
+          ds = { label: key, data: [], borderColor: color, tension: 0.2 };
+          chart.data.datasets.push(ds);
+        }
+        return ds;
+      }
+      function pushPointSeconds(ds, sec, y) {
+        ds.data.push({ x: sec, y });
+        const cutoff = Math.max(1, sec - LIVE_WINDOW_SEC);
+        while (ds.data.length && ds.data[0].x < cutoff) ds.data.shift();
+      }
+
+      function setFileLink(file) {
+        if (file) {
+          fileLinkEl.textContent = `File: ${file}`;
+          fileLinkEl.href = "/logs/get/" + encodeURIComponent(file);
+          fileLinkEl.setAttribute("aria-disabled", "false");
+        } else {
+          fileLinkEl.textContent = "File: —";
+          fileLinkEl.href = "#";
+          fileLinkEl.setAttribute("aria-disabled", "true");
+        }
+      }
+
+      function startElapsed(ms) {
+        startedMs = ms;
+        if (tickTimer) clearInterval(tickTimer);
+        tickTimer = setInterval(() => {
+          if (!startedMs) {
+            elapsedEl.textContent = "Elapsed: —";
+            return;
+          }
+          const s = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
+          const m = Math.floor(s / 60)
+            .toString()
+            .padStart(2, "0");
+          const ss = (s % 60).toString().padStart(2, "0");
+          elapsedEl.textContent = `Elapsed: ${m}:${ss}`;
+        }, 250);
+      }
+      function stopElapsed() {
+        startedMs = null;
+        if (tickTimer) clearInterval(tickTimer);
+        elapsedEl.textContent = "Elapsed: —";
+      }
+
+      // live poll
+      async function poll() {
+        try {
+          const r = await fetch("/data", { cache: "no-store" });
+          const d = await r.json();
+
+          const st = d.status || {};
+          document.getElementById("status").textContent = `Status: ${
+            st.active ? "recording" : "idle"
+          }${st.stop_reason ? " (" + st.stop_reason + ")" : ""}`;
+          document.getElementById("pair").textContent = `Pair: ${
+            st.pair ? st.pair.join(" vs ") : "—"
+          }`;
+          setFileLink(st.file || null);
+
+          document.getElementById("startBtn").disabled = !!st.active;
+          document.getElementById("stopBtn").disabled = !st.active;
+
+          if (st.active && st.started_ms) startElapsed(Number(st.started_ms));
+          if (!st.active) stopElapsed();
+
+          const sensors = d.sensors || {};
+          const keys = Object.keys(sensors).sort();
+
+          // first baseline
+          let anyTs = null;
+          keys.forEach((k) => {
+            const rec = sensors[k];
+            if (rec && Number.isFinite(Number(rec.ts)))
+              anyTs = anyTs ?? Number(rec.ts);
+          });
+          if (T0 === null && anyTs !== null) T0 = Number(anyTs);
+
+          // readouts
+          const ro = document.getElementById("nowReadouts");
+          ro.innerHTML = "";
+
+          // delta
+          let pair =
+            st.pair && st.pair.length >= 2 ? st.pair : keys.slice(0, 2);
+          let haveDelta =
+            pair.length >= 2 && sensors[pair[0]] && sensors[pair[1]];
+
+          keys.forEach((k, i) => {
+            const rec = sensors[k];
+            if (!rec) return;
+            const tms = Number(rec.ts) || Date.now();
+            if (T0 === null) return;
+            const sec = Math.max(1, Math.floor((tms - T0) / 1000) + 1);
+            const tf = Number(rec.t_f),
+              rh = Number(rec.rh);
+            if (!Number.isFinite(tf) || !Number.isFinite(rh)) return;
+
+            const span = document.createElement("span");
+            span.className = "pill";
+            span.textContent = `${k}: ${tf.toFixed(1)} °F / ${rh.toFixed(1)} %`;
+            ro.appendChild(span);
+
+            pushPointSeconds(ensureDataset(tempChart, k, palette(i)), sec, tf);
+            pushPointSeconds(ensureDataset(humChart, k, palette(i)), sec, rh);
+          });
+
+          if (haveDelta && T0 !== null) {
+            const a = sensors[pair[0]],
+              b = sensors[pair[1]];
+            const deltaT = Math.abs(Number(a.t_f) - Number(b.t_f));
+            const tmsPair = Math.min(
+              Number(a.ts) || Date.now(),
+              Number(b.ts) || Date.now()
+            );
+            const secPair = Math.max(1, Math.floor((tmsPair - T0) / 1000) + 1);
+            document.getElementById(
+              "deltaNow"
+            ).textContent = `ΔT: ${deltaT.toFixed(2)} °F`;
+            const ds = ensureDataset(deltaChart, "ΔT", "#f59e0b");
+            pushPointSeconds(ds, secPair, deltaT);
+            deltaChart.update("none");
+          }
+
+          tempChart.update("none");
+          humChart.update("none");
+        } catch (e) {
+          console.warn(e);
+        } finally {
+          setTimeout(poll, POLL_MS);
+        }
+      }
+
+      document.getElementById("startBtn").onclick = async () => {
+        const name = document.getElementById("testName").value || "test";
+        const r = await fetch("/start_test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        const d = await r.json();
+        T0 = null; // reset baseline
+        setFileLink(d.file);
+        await refreshList();
+      };
+      document.getElementById("stopBtn").onclick = async () => {
+        await fetch("/stop_test", { method: "POST" });
+      };
+
+      async function refreshList() {
+        const sel = document.getElementById("logSelect");
+        sel.innerHTML = "";
+        const r = await fetch("/logs/list");
+        const d = await r.json();
+        (d.files || []).forEach((f) => {
+          const o = document.createElement("option");
+          o.value = f;
+          o.textContent = f;
+          sel.appendChild(o);
+        });
+        updateDownload();
+      }
+      function updateDownload() {
+        const sel = document.getElementById("logSelect");
+        const a = document.getElementById("downloadLink");
+        if (sel.value) {
+          a.href = "/logs/get/" + encodeURIComponent(sel.value);
+          a.download = sel.value;
+        }
+      }
+      document.getElementById("loadBtn").onclick = async () => {
+        const file = document.getElementById("logSelect").value;
+        if (!file) return;
+        const r = await fetch("/logs/load?file=" + encodeURIComponent(file));
+        const d = await r.json();
+        drawLoaded(d.series || {});
+        if (d.truncated) {
+          console.warn("Loaded data truncated to protect the browser from huge files");
+        }
+        updateDownload();
+      };
+
+      // Loaded charts (seconds on X, fixed Y like live)
+      function makeLoadedChart(ctx, yLabel, opts = {}) {
+        return new Chart(ctx, {
+          type: "line",
+          data: { datasets: [] },
+          options: {
+            animation: false,
+            parsing: false,
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: {
+                type: "linear",
+                title: { display: true, text: "seconds" },
+                ticks: { color: "#e5e7eb", precision: 0 },
+              },
+              y: {
+                title: { display: true, text: yLabel },
+                ticks: { color: "#e5e7eb", ...(opts.yTicks || {}) },
+                min: opts.yMin !== undefined ? opts.yMin : undefined,
+                max: opts.yMax !== undefined ? opts.yMax : undefined,
+              },
+            },
+            plugins: { legend: { labels: { color: "#e5e7eb" } } },
+          },
+        });
+      }
+      const loadedTemp = makeLoadedChart(
+        document.getElementById("loadedTemp").getContext("2d"),
+        "°F"
+      );
+      const loadedHum = makeLoadedChart(
+        document.getElementById("loadedHum").getContext("2d"),
+        "%",
+        { yMin: 0 }
+      );
+
+      function drawLoaded(series) {
+        loadedTemp.data.datasets = [];
+        loadedHum.data.datasets = [];
+        const keys = Object.keys(series).sort();
+        const pal = (i) =>
+          ["#60a5fa", "#34d399", "#f472b6", "#f59e0b", "#a78bfa", "#22d3ee"][
+            i % 6
+          ];
+        keys.forEach((k, i) => {
+          const s = series[k];
+          const ptsT = s.ts.map((_, idx) => ({
+            x: Number(s.ts[idx]),
+            y: Number(s.t_f[idx]),
+          }));
+          const ptsH = s.ts.map((_, idx) => ({
+            x: Number(s.ts[idx]),
+            y:
+              s.rh[idx] === null || s.rh[idx] === undefined
+                ? null
+                : Number(s.rh[idx]),
+          }));
+          loadedTemp.data.datasets.push({
+            label: k,
+            data: ptsT,
+            borderColor: pal(i),
+            tension: 0.2,
+          });
+          loadedHum.data.datasets.push({
+            label: k,
+            data: ptsH,
+            borderColor: pal(i),
+            tension: 0.2,
+          });
+        });
+        loadedTemp.update();
+        loadedHum.update();
+      }
+
+      // init
+      refreshList();
+      setTimeout(poll, POLL_MS);
+    </script>
+  </body>
+</html>
