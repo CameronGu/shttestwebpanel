@@ -481,24 +481,23 @@ def start_test():
     enclosure_raw = body.get("enclosure_type")
     heater_raw = body.get("heater_type")
 
-    if not enclosure_raw or not heater_raw:
-        return jsonify({"ok": False, "error": "missing_selection"}), 400
-
-    enclosure_clean = sanitize_name(str(enclosure_raw))
-    heater_clean = sanitize_name(str(heater_raw))
+    # Be lenient: allow missing selections (tests start with name only)
+    enclosure_clean = sanitize_name(str(enclosure_raw)) if enclosure_raw else "Enclosure"
+    heater_clean = sanitize_name(str(heater_raw)) if heater_raw else "Heater"
 
     sequence_number: Optional[int] = None
     key = (enclosure_clean, heater_clean)
-    if not has_custom_name:
+    if not has_custom_name and enclosure_raw and heater_raw:
         with logging_lock:
             last_value = sequence_counters.get(key, 0)
             sequence_number = last_value + 1
             sequence_counters[key] = sequence_number
 
-    logging_metadata = {
-        "enclosure_type": str(enclosure_raw),
-        "heater_type": str(heater_raw),
-    }
+    logging_metadata = {}
+    if enclosure_raw:
+        logging_metadata["enclosure_type"] = str(enclosure_raw)
+    if heater_raw:
+        logging_metadata["heater_type"] = str(heater_raw)
     if sequence_number is not None:
         logging_metadata["sequence_number"] = str(sequence_number)
 

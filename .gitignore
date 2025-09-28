@@ -20,3 +20,6 @@ instance/
 
 # Cursor
 .cursor/
+
+# VSCode
+.vscode/
