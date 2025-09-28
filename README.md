@@ -6,10 +6,13 @@ A Flask-based control panel for pairing two SHT temperature / humidity sensors, 
 - Auto-detects supported USB serial adapters and spins up per-port reader threads automatically.
 - Records synchronized readings for a two-sensor pair with auto-stop when their Fahrenheit delta stays within the configured threshold.
 - Live dashboard built with Chart.js showing temperature, humidity, and ΔT; includes elapsed timer, logging status, and quick access to the active CSV.
-- Demo simulator emits deterministic synthetic data so you can test the workflow without hardware.
+- Demo simulator emits synthetic data so you can test the workflow without hardware.
 - Logs are stored as wide CSV files (second index plus °F/RH columns) and can be replayed in the UI or downloaded.
 
-## Quick Startwhether
+## Quick Start
+1. **Prerequisites**
+   - Python 3.10+ recommended
+   - macOS/Linux/WSL; USB serial permissions configured if using hardware
 2. **Clone and enter the project**
    ```bash
    git clone <this repo>
@@ -19,12 +22,13 @@ A Flask-based control panel for pairing two SHT temperature / humidity sensors, 
    ```bash
    make deps
    ```
-   This creates `.venv/` and installs `Flask`, `pyserial`, `Chart.js` front-end assets, and test tooling.
-4. **Run the development server**
+   This creates `.venv/` and installs Python deps (`Flask`, `pyserial`, `pytest`, etc.). The UI loads Chart.js from a CDN in `templates/index.html`.
+4. **Run the app**
    ```bash
    make run
    ```
-   The Makefile boots Flask with `FLASK_DEBUG=1`. Browse to `http://127.0.0.1:5000/` (Flask default) or `http://127.0.0.1:5050/` when running via `python app.py` directly.
+   - The Makefile runs `flask run` (port 5000) for fast dev.
+   - For real sensors via USB, run directly to start the serial scanner: `python app.py` (port 5050, reloader disabled to avoid double-open).
 
 ### Running without Make
 If `make` is unavailable, run the equivalent commands manually:
@@ -36,7 +40,10 @@ FLASK_APP=app.py FLASK_DEBUG=1 flask run
 ```
 
 ## Working with Sensors
-- **Port detection**: `app.py` scans via `serial.tools.list_ports` for adapter IDs containing `usbserial`, `wchusb`, `ch340`, `silabs`, or `cp210`. Adjust `PORT_OVERRIDES` near the top of `app.py` to hard-code specific device paths if needed.
+- **Port detection**: `app.py` scans via `serial.tools.list_ports` for adapter IDs containing `usbserial`, `wchusb`, `ch340`, `silabs`, or `cp210`.
+- **Overrides vs auto-detect**: At the top of `app.py`, `PORT_OVERRIDES` is set to an example device (e.g., `"/dev/cu.usbserial-10"`).
+  - Set `PORT_OVERRIDES = []` to enable auto-detection across supported adapters.
+  - Or list explicit device paths (e.g., `/dev/ttyUSB0`, `/dev/cu.usbserial-XXX`). On macOS, the app prefers `/dev/cu.*` over `/dev/tty.*` for reliability.
 - **Expected payloads**: Each connected device should emit JSON lines terminated by `\n` of the form:
   ```json
   {"id": "Enclosure Temperature", "t": 22.4, "rh": 45.1}
@@ -52,7 +59,11 @@ Use the simulator to exercise the interface without hardware:
 - Status (running flag, configuration, emitted sample count) is returned from `/demo/status` and included in the `/data` payload.
 
 ## Using the Web UI
-- **Start a test**: Enter a test name (sanitized to a safe filename) and click **Start test**. Recording begins immediately and a CSV file named `<test>_<timestamp>.csv` is created under `logs/`.
+- **Select metadata**: Choose values for **Enclosure Type** and **Heater Type** (dropdowns). The Start button enables once both are selected.
+- **Start a test**: Optionally enter a test name (sanitized to a safe filename) and click **Start test**. Recording begins immediately.
+- **Filename patterns**:
+  - If you leave the name blank and have selected both dropdowns, files are named as `<Enclosure>_<Heater>_<NNN>.csv` where `NNN` auto-increments per unique enclosure/heater pair across runs.
+  - If you provide a custom name, files are named `<name>_<Enclosure>_<Heater>_<YYYYMMDD_HHMMSS>.csv`.
 - **Monitor live data**: The dashboard shows current readings per sensor, rolling 60-second charts for temperature, humidity, and ΔT, and the elapsed time since logging began.
 - **Stop conditions**: Click **Stop now** for manual stop or let the auto-stop rule trigger. When stopped, the file link pill becomes clickable for quick download.
 - **Replay logs**: The **Load previous test** card lists CSVs found in `logs/`. Selecting a file and clicking **Load** plots historical charts in the browser and exposes a download link.
@@ -60,6 +71,7 @@ Use the simulator to exercise the interface without hardware:
 ## Log Files
 - Location: `logs/<test_name>_<YYYYMMDD_HHMMSS>.csv`
 - Format: Wide rows per second with headers `second`, `<Sensor A> (°F)`, `<Sensor A> RH (%)`, `<Sensor B> (°F)`, `<Sensor B> RH (%)`.
+- Metadata: When available, CSVs include `# Enclosure Type`, `# Heater Type`, and `# Sequence Number` comment lines above the header.
 - The loader endpoint enforces a 200k-point limit to keep browsers responsive; truncated loads return `{ "truncated": true }`.
 
 ## REST Endpoints
@@ -113,6 +125,9 @@ tests/          # Pytest suite covering API behavior and logging
 - **CSV empty**: Verify that at least two sensors are publishing within 2.5 seconds; the logger writes blanks otherwise.
 - **Demo charts stagnant**: The demo emits every 0.5 s by default. Increase amplitude or interval via `/demo/start` parameters if needed.
 - **Auto-stop never triggers**: Check the ΔT in the UI; increase `WITHIN_DEG_F` or decrease `REQUIRED_CONSEC` for tighter thresholds.
+
+### Notes on running with hardware
+- When launched via `flask run` (Makefile `make run`), the Flask reloader can start multiple processes. To avoid double-opening serial ports, the serial port scanner is only started when running `python app.py` directly. Use `python app.py` for hardware sessions.
 
 ## Next Steps
 - Package configurable thresholds via ENV or CLI flags.
