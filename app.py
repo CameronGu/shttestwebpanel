@@ -28,6 +28,12 @@ REQUIRED_CONSEC = 3  # consecutive samples within threshold to stop
 POLL_MS = 1000  # browser polling period (ms)
 
 # Hardcode your port here if needed (change if it enumerates differently, e.g., ...-11)
+# NOTE:
+# - Set PORT_OVERRIDES = [] to enable auto-detection of supported adapters
+#   (usbserial, wchusb, ch340, silabs, cp210). On macOS, /dev/tty.* is
+#   automatically converted to the preferred /dev/cu.* via prefer_cu().
+# - For hardware sessions, run `python app.py` (port 5050) so the serial
+#   port scanner starts. `make run` / `flask run` is for UI-only dev (port 5000).
 PORT_OVERRIDES: List[str] = ["/dev/cu.usbserial-10"]  # [] = auto-detect
 
 # ---------------------- STATE -----------------------
