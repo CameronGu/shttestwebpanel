@@ -88,3 +88,95 @@ def test_logging_cycle_with_demo_generates_csv(client):
         assert series["t_f"], "expected temperature data in loaded series"
 
     client.post("/demo/stop")
+
+
+def test_start_test_allows_missing_dropdowns(client):
+    start_resp = client.post("/start_test", json={"name": "Name Only"})
+    assert start_resp.status_code == 200
+    file_name = start_resp.get_json()["file"]
+    assert file_name.startswith("Name_Only_Enclosure_Heater_"), file_name
+
+    status_payload = client.get("/data").get_json()
+    status = status_payload["status"]
+    assert status["active"] is True
+    assert status["metadata"] is None
+
+    assert wait_for(
+        lambda: (Path(app_module.LOG_DIR) / file_name).exists(), timeout=4.0
+    ), "CSV was not created"
+
+    client.post("/stop_test")
+    assert wait_for(
+        lambda: not client.get("/data").get_json()["status"]["active"], timeout=1.0
+    ), "logging still active after stop"
+
+    loaded = client.get(f"/logs/load?file={file_name}").get_json()
+    assert loaded["metadata"] == {}
+
+
+def test_sequence_metadata_and_incrementing_counter(client):
+    enclosure = "3' x 18\" x 2'"
+    heater = "40W Radiant Heat Panel"
+
+    first = client.post(
+        "/start_test",
+        json={"enclosure_type": enclosure, "heater_type": heater},
+    )
+    assert first.status_code == 200
+    file_one = first.get_json()["file"]
+    assert file_one.endswith("_001.csv"), file_one
+
+    status_payload = client.get("/data").get_json()
+    status = status_payload["status"]
+    assert status["metadata"] == {
+        "enclosure_type": enclosure,
+        "heater_type": heater,
+        "sequence_number": "1",
+    }
+
+    assert wait_for(
+        lambda: (Path(app_module.LOG_DIR) / file_one).exists(), timeout=4.0
+    ), "first CSV missing"
+
+    client.post("/stop_test")
+    assert wait_for(
+        lambda: not client.get("/data").get_json()["status"]["active"], timeout=1.0
+    )
+
+    loaded_one = client.get(f"/logs/load?file={file_one}").get_json()
+    assert loaded_one["metadata"].get("enclosure_type") == enclosure
+    assert loaded_one["metadata"].get("heater_type") == heater
+    assert loaded_one["metadata"].get("sequence_number") == "1"
+
+    second = client.post(
+        "/start_test",
+        json={"enclosure_type": enclosure, "heater_type": heater},
+    )
+    assert second.status_code == 200
+    file_two = second.get_json()["file"]
+    assert file_two.endswith("_002.csv"), file_two
+
+    status_payload_two = client.get("/data").get_json()
+    status_two = status_payload_two["status"]
+    assert status_two["metadata"] == {
+        "enclosure_type": enclosure,
+        "heater_type": heater,
+        "sequence_number": "2",
+    }
+
+    assert wait_for(
+        lambda: (Path(app_module.LOG_DIR) / file_two).exists(), timeout=4.0
+    ), "second CSV missing"
+
+    client.post("/stop_test")
+    assert wait_for(
+        lambda: not client.get("/data").get_json()["status"]["active"], timeout=1.0
+    )
+
+    loaded_two = client.get(f"/logs/load?file={file_two}").get_json()
+    assert loaded_two["metadata"].get("enclosure_type") == enclosure
+    assert loaded_two["metadata"].get("heater_type") == heater
+    assert loaded_two["metadata"].get("sequence_number") == "2"
+
+    listing = client.get("/logs/list").get_json()["files"]
+    assert file_one in listing and file_two in listing

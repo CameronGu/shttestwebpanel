@@ -197,6 +197,7 @@ def write_row_second(second: int, pair: List[str]) -> None:
 def stop_logging(reason: Optional[str] = None) -> None:
     """Signal logger to stop and close CSV."""
     global logging_active, stop_reason, logging_start_ms, logging_metadata
+    global _log_fh, _writer
     with logging_lock:
         logging_active = False
         stop_reason = reason or stop_reason
@@ -208,6 +209,8 @@ def stop_logging(reason: Optional[str] = None) -> None:
                 _log_fh.close()
             except Exception:
                 pass
+        _log_fh = None
+        _writer = None
 
     logging_start_ms = None  # stop elapsed timer
     logging_metadata = {}
